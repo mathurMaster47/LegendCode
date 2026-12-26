@@ -1,0 +1,5 @@
+name=Word Count
+description=Counts lines, words and characters in the current file
+version=1.0.0
+command=python3 {plugin_dir}/word_count.py {file}
+on_save=false

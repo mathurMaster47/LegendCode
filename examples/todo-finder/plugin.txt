@@ -1,0 +1,5 @@
+name=TODO Finder
+description=Lists TODO/FIXME lines across the workspace
+version=1.0.0
+command=python3 {plugin_dir}/todo_finder.py {workspace}
+on_save=false

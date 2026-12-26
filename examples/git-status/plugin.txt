@@ -1,0 +1,5 @@
+name=Git Status
+description=Shows git status of the workspace
+version=1.0.0
+command=git -C {workspace} status --short --branch
+on_save=false

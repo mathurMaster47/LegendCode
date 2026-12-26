@@ -1,0 +1,14 @@
+[package]
+name = "legend-code"
+version = "1.0.0"
+edition = "2021"
+description = "Legend Code — VS Code-like IDE in Rust/egui: dockable/floating panels, Groq AI, plugins, everything configurable"
+
+[dependencies]
+eframe = "0.29"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
