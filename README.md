@@ -4,6 +4,12 @@ Our own VS Code-like IDE, written in Rust with egui (same stack as Legend
 terminal / Legend Type). Light, fast, compiles in about a minute, and
 everything is customizable in the UI.
 
+## Style
+
+Settings (Ctrl+,) -> Editor -> Style: **Modern layered** (default, opaque
+floating cards) or **Liquid glass** (translucent frosted panels over a
+soft colour backdrop, glossy edges, bigger rounding).
+
 ## Panels that go anywhere
 
 Explorer, Workspace, AI, Terminal, Output and Plugins panels can each be:
