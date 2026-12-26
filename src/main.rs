@@ -1,4 +1,4 @@
-// Legend Code — VS Code-like IDE in Rust/egui. Dockable/floating panels, Groq AI, plugins, everything configurable.
+// Legend Code - VS Code-like IDE in Rust/egui. Dockable/floating panels, AI (Groq/Gemini/Ollama/HF/custom), plugins, everything configurable.
 use eframe::egui;
 use egui::{Color32, FontId, Key, Modifiers, RichText, TextFormat};
 use std::collections::HashMap;
@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
 
-const VERSION: &str = "1.0.0";
+const VERSION: &str = "1.0.1";
 
 // ---------- colours / themes ----------
 #[derive(Clone, PartialEq)]
@@ -31,10 +31,87 @@ fn theme_palette(name: &str) -> Palette {
         "Dracula" => Palette { bg: hex("282a36"), fg: hex("f8f8f2"), gutter_bg: hex("21222c"), gutter_fg: hex("6272a4"), cursor: hex("f8f8f2"), select_bg: hex("44475a"), keyword: hex("ff79c6"), string: hex("f1fa8c"), comment: hex("6272a4"), number: hex("bd93f9"), function: hex("50fa7b"), tag: hex("ff79c6"), attr: hex("50fa7b"), accent: hex("bd93f9"), panel_bg: hex("21222c"), panel_fg: hex("f8f8f2") },
         "Solarized Dark" => Palette { bg: hex("002b36"), fg: hex("93a1a1"), gutter_bg: hex("073642"), gutter_fg: hex("586e75"), cursor: hex("93a1a1"), select_bg: hex("073642"), keyword: hex("859900"), string: hex("2aa198"), comment: hex("586e75"), number: hex("d33682"), function: hex("268bd2"), tag: hex("268bd2"), attr: hex("2aa198"), accent: hex("b58900"), panel_bg: hex("073642"), panel_fg: hex("93a1a1") },
         "Legend Light" => Palette { bg: hex("ffffff"), fg: hex("1a1a2e"), gutter_bg: hex("f0f0f5"), gutter_fg: hex("8a8aa3"), cursor: hex("1a1a2e"), select_bg: hex("b3d7ff"), keyword: hex("d73a49"), string: hex("22863a"), comment: hex("6a737d"), number: hex("e36209"), function: hex("6f42c1"), tag: hex("22863a"), attr: hex("6f42c1"), accent: hex("b58900"), panel_bg: hex("f0f0f5"), panel_fg: hex("1a1a2e") },
-        _ => Palette { bg: hex("0b0e14"), fg: hex("e6e6e6"), gutter_bg: hex("0e1220"), gutter_fg: hex("5a6a8a"), cursor: hex("ffd60a"), select_bg: hex("264f78"), keyword: hex("ff7edb"), string: hex("a6e22e"), comment: hex("6272a4"), number: hex("ffb86c"), function: hex("4dd0e1"), tag: hex("ff79c6"), attr: hex("8be9fd"), accent: hex("ffd60a"), panel_bg: hex("10141f"), panel_fg: hex("c9d4e8") },
+        _ => Palette { bg: hex("0d1117"), fg: hex("e6edf3"), gutter_bg: hex("11161f"), gutter_fg: hex("5c6a82"), cursor: hex("ffd60a"), select_bg: hex("264f78"), keyword: hex("ff7edb"), string: hex("a6e22e"), comment: hex("6272a4"), number: hex("ffb86c"), function: hex("4dd0e1"), tag: hex("ff79c6"), attr: hex("8be9fd"), accent: hex("ffd60a"), panel_bg: hex("151b29"), panel_fg: hex("d6deeb") },
     }
 }
 const THEME_NAMES: [&str; 6] = ["Legend Dark", "Midnight", "Matrix", "Dracula", "Solarized Dark", "Legend Light"];
+
+// ---------- modern layered look ----------
+// Floating cards on a darker base: depth from colour layers, subtle
+// borders, gaps and rounded corners only. No shadows, no glass/blur.
+fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
+    let l = |x: u8, y: u8| (x as f32 + (y as f32 - x as f32) * t).round() as u8;
+    Color32::from_rgb(l(a.r(), b.r()), l(a.g(), b.g()), l(a.b(), b.b()))
+}
+impl Palette {
+    /// Backdrop behind the cards (one layer below panel_bg).
+    fn base(&self) -> Color32 { mix(self.panel_bg, Color32::BLACK, 0.38) }
+    /// Raised layer above panel_bg (buttons, inputs, hover).
+    fn raised(&self) -> Color32 { mix(self.panel_bg, self.panel_fg, 0.08) }
+    fn hover(&self) -> Color32 { mix(self.panel_bg, self.panel_fg, 0.15) }
+    fn border(&self) -> Color32 { mix(self.panel_bg, self.panel_fg, 0.20) }
+}
+/// Outer panel frame: base colour + gap so cards float with space around.
+fn gap_frame(pal: &Palette) -> egui::Frame {
+    egui::Frame::none().fill(pal.base()).inner_margin(6.0)
+}
+/// A floating card: layered fill, rounded corners, subtle border, no shadow.
+fn card_frame(pal: &Palette, fill: Color32) -> egui::Frame {
+    egui::Frame::none().fill(fill).rounding(12.0)
+        .stroke(egui::Stroke::new(1.0_f32, pal.border()))
+        .inner_margin(10.0)
+}
+fn apply_modern_style(ctx: &egui::Context, pal: &Palette) {
+    let lum = 0.2126 * pal.panel_bg.r() as f32
+        + 0.7152 * pal.panel_bg.g() as f32
+        + 0.0722 * pal.panel_bg.b() as f32;
+    let mut v = if lum > 150.0 { egui::Visuals::light() } else { egui::Visuals::dark() };
+    v.panel_fill = pal.base();
+    v.window_fill = pal.panel_bg;
+    v.faint_bg_color = pal.raised();
+    v.extreme_bg_color = pal.bg;
+    v.code_bg_color = pal.raised();
+    v.hyperlink_color = pal.accent;
+    v.selection.bg_fill = pal.select_bg;
+    v.selection.stroke = egui::Stroke::new(1.0_f32, pal.accent);
+    v.window_rounding = egui::Rounding::same(14.0);
+    v.menu_rounding = egui::Rounding::same(10.0);
+    v.window_stroke = egui::Stroke::new(1.0_f32, pal.border());
+    v.window_shadow = egui::Shadow::NONE;
+    v.popup_shadow = egui::Shadow::NONE;
+    v.window_highlight_topmost = false;
+    let r = egui::Rounding::same(8.0);
+    v.widgets.noninteractive.bg_fill = pal.raised();
+    v.widgets.noninteractive.weak_bg_fill = pal.raised();
+    v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0_f32, pal.border());
+    v.widgets.noninteractive.fg_stroke = egui::Stroke::new(1.0_f32, pal.panel_fg);
+    v.widgets.noninteractive.rounding = r;
+    v.widgets.inactive.bg_fill = pal.raised();
+    v.widgets.inactive.weak_bg_fill = pal.raised();
+    v.widgets.inactive.bg_stroke = egui::Stroke::new(1.0_f32, pal.border());
+    v.widgets.inactive.fg_stroke = egui::Stroke::new(1.0_f32, pal.panel_fg);
+    v.widgets.inactive.rounding = r;
+    v.widgets.hovered.bg_fill = pal.hover();
+    v.widgets.hovered.weak_bg_fill = pal.hover();
+    v.widgets.hovered.bg_stroke = egui::Stroke::new(1.0_f32, mix(pal.border(), pal.accent, 0.45));
+    v.widgets.hovered.fg_stroke = egui::Stroke::new(1.0_f32, pal.panel_fg);
+    v.widgets.hovered.rounding = r;
+    v.widgets.active.bg_fill = mix(pal.panel_bg, pal.accent, 0.22);
+    v.widgets.active.weak_bg_fill = mix(pal.panel_bg, pal.accent, 0.22);
+    v.widgets.active.bg_stroke = egui::Stroke::new(1.0_f32, pal.accent);
+    v.widgets.active.fg_stroke = egui::Stroke::new(1.0_f32, pal.accent);
+    v.widgets.active.rounding = r;
+    v.widgets.open = v.widgets.hovered;
+    ctx.set_visuals(v);
+    ctx.style_mut(|s| {
+        s.spacing.item_spacing = egui::vec2(8.0, 6.0);
+        s.spacing.button_padding = egui::vec2(10.0, 5.0);
+        s.spacing.window_margin = egui::Margin::same(12.0);
+        s.spacing.menu_margin = egui::Margin::symmetric(10.0, 8.0);
+        s.spacing.indent = 18.0;
+        s.spacing.interact_size = egui::vec2(40.0, 24.0);
+    });
+}
 const COLOUR_KEYS: [&str; 16] = ["bg","fg","gutter_bg","gutter_fg","cursor","select_bg","keyword","string","comment","number","function","tag","attr","accent","panel_bg","panel_fg"];
 impl Palette {
     fn get(&self, k: &str) -> Color32 {
@@ -59,8 +136,14 @@ struct Config {
     auto_indent: bool, show_output: bool, output_height: f32,
     keys: HashMap<String, String>, run_commands: HashMap<String, String>,
     recent: Vec<String>,
-    workspace_root: String, groq_key: String, groq_model: String,
-    groq_complete_model: String, ai_autocomplete: bool,
+    workspace_root: String, ai_provider: String,
+    groq_key: String, groq_model: String, groq_complete_model: String,
+    gemini_key: String, gemini_model: String, gemini_complete_model: String,
+    ollama_url: String, ollama_model: String, ollama_complete_model: String,
+    custom_base_url: String, custom_key: String,
+    custom_model: String, custom_complete_model: String,
+    hf_token: String, hf_model: String, hf_complete_model: String,
+    ai_autocomplete: bool,
     layout: HashMap<String, String>, plugin_enabled: HashMap<String, bool>,
 }
 const ACTIONS: [(&str, &str, &str); 33] = [
@@ -84,6 +167,23 @@ const ACTIONS: [(&str, &str, &str); 33] = [
     ("save_all","Save all","ctrl+alt+s"),
 ];
 const UPDATE_REPO: &str = "mathurMaster47/LegendCode";
+// Groq shut down llama-3.3-70b-versatile / llama-3.1-8b-instant for
+// free/developer tiers on 2026-08-16; these are Groq's named replacements
+// (verified against the account model list 2026-12-26).
+const DEFAULT_GROQ_MODEL: &str = "openai/gpt-oss-120b";
+const DEFAULT_GROQ_COMPLETE_MODEL: &str = "openai/gpt-oss-20b";
+const RETIRED_GROQ_MODELS: [&str; 2] = ["llama-3.3-70b-versatile", "llama-3.1-8b-instant"];
+/// Saved configs from older versions still name the retired Llama models;
+/// swap those (or blanks) for the current defaults on load.
+fn migrate_groq_models(c: &mut Config) {
+    if c.groq_model.trim().is_empty() || RETIRED_GROQ_MODELS.contains(&c.groq_model.trim()) {
+        c.groq_model = DEFAULT_GROQ_MODEL.into();
+    }
+    if c.groq_complete_model.trim().is_empty()
+        || RETIRED_GROQ_MODELS.contains(&c.groq_complete_model.trim()) {
+        c.groq_complete_model = DEFAULT_GROQ_COMPLETE_MODEL.into();
+    }
+}
 impl Default for Config {
     fn default() -> Self {
         Config { theme: "Legend Dark".into(), custom: HashMap::new(), font_size: 14.0,
@@ -91,9 +191,18 @@ impl Default for Config {
             word_wrap: false, auto_indent: true, show_output: true, output_height: 170.0,
             keys: ACTIONS.iter().map(|(a,_,d)| (a.to_string(), d.to_string())).collect(),
             run_commands: HashMap::new(), recent: Vec::new(),
-            workspace_root: String::new(), groq_key: String::new(),
-            groq_model: "llama-3.3-70b-versatile".into(),
-            groq_complete_model: "llama-3.1-8b-instant".into(),
+            workspace_root: String::new(), ai_provider: "groq".into(),
+            groq_key: String::new(),
+            groq_model: DEFAULT_GROQ_MODEL.into(),
+            groq_complete_model: DEFAULT_GROQ_COMPLETE_MODEL.into(),
+            gemini_key: String::new(), gemini_model: "gemini-3.8-flash".into(),
+            gemini_complete_model: "gemini-3.1-flash-lite".into(),
+            ollama_url: "http://localhost:11434".into(),
+            ollama_model: "llama3.2".into(), ollama_complete_model: String::new(),
+            custom_base_url: "https://api.openai.com/v1".into(), custom_key: String::new(),
+            custom_model: String::new(), custom_complete_model: String::new(),
+            hf_token: String::new(), hf_model: "openai/gpt-oss-120b".into(),
+            hf_complete_model: "openai/gpt-oss-20b".into(),
             ai_autocomplete: true, layout: HashMap::new(), plugin_enabled: HashMap::new() }
     }
 }
@@ -121,9 +230,23 @@ impl Config {
                     "show_output" => c.show_output = v == "true",
                     "output_height" => c.output_height = v.parse().unwrap_or(170.0),
                     "workspace_root" => c.workspace_root = v.into(),
+                    "ai_provider" => c.ai_provider = v.into(),
                     "groq_key" => c.groq_key = v.into(),
                     "groq_model" => c.groq_model = v.into(),
                     "groq_complete_model" => c.groq_complete_model = v.into(),
+                    "gemini_key" => c.gemini_key = v.into(),
+                    "gemini_model" => c.gemini_model = v.into(),
+                    "gemini_complete_model" => c.gemini_complete_model = v.into(),
+                    "ollama_url" => c.ollama_url = v.into(),
+                    "ollama_model" => c.ollama_model = v.into(),
+                    "ollama_complete_model" => c.ollama_complete_model = v.into(),
+                    "custom_base_url" => c.custom_base_url = v.into(),
+                    "custom_key" => c.custom_key = v.into(),
+                    "custom_model" => c.custom_model = v.into(),
+                    "custom_complete_model" => c.custom_complete_model = v.into(),
+                    "hf_token" => c.hf_token = v.into(),
+                    "hf_model" => c.hf_model = v.into(),
+                    "hf_complete_model" => c.hf_complete_model = v.into(),
                     "ai_autocomplete" => c.ai_autocomplete = v == "true",
                     _ => {
                         if let Some(x) = k.strip_prefix("colour.") { c.custom.insert(x.into(), v.into()); }
@@ -140,6 +263,7 @@ impl Config {
                 }
             }
         }
+        migrate_groq_models(&mut c);
         c
     }
     fn save(&self) {
@@ -152,8 +276,15 @@ impl Config {
         for (k, v) in &self.keys { s += &format!("key.{k}={v}\n"); }
         for (k, v) in &self.run_commands { if !v.trim().is_empty() { s += &format!("run.{k}={v}\n"); } }
         for r in &self.recent { s += &format!("recent={r}\n"); }
-        s += &format!("workspace_root={}\ngroq_key={}\ngroq_model={}\ngroq_complete_model={}\nai_autocomplete={}\n",
-            self.workspace_root, self.groq_key, self.groq_model, self.groq_complete_model, self.ai_autocomplete);
+        s += &format!("workspace_root={}\nai_provider={}\ngroq_key={}\ngroq_model={}\ngroq_complete_model={}\ngemini_key={}\ngemini_model={}\ngemini_complete_model={}\nollama_url={}\nollama_model={}\nollama_complete_model={}\ncustom_base_url={}\ncustom_key={}\ncustom_model={}\ncustom_complete_model={}\nhf_token={}\nhf_model={}\nhf_complete_model={}\nai_autocomplete={}\n",
+            self.workspace_root, self.ai_provider,
+            self.groq_key, self.groq_model, self.groq_complete_model,
+            self.gemini_key, self.gemini_model, self.gemini_complete_model,
+            self.ollama_url, self.ollama_model, self.ollama_complete_model,
+            self.custom_base_url, self.custom_key,
+            self.custom_model, self.custom_complete_model,
+            self.hf_token, self.hf_model, self.hf_complete_model,
+            self.ai_autocomplete);
         for (k, v) in &self.layout { s += &format!("panel.{k}={v}\n"); }
         for (k, v) in &self.plugin_enabled { s += &format!("plugin.{k}.enabled={v}\n"); }
         let _ = std::fs::write(&p, s);
@@ -277,7 +408,7 @@ fn run_argv(path: &Path, overrides: &HashMap<String, String>) -> Result<Vec<Stri
             path.file_stem().and_then(|s| s.to_str()).unwrap_or(""))],
         "JSON" => vec!["python3".into(), "-m".into(), "json.tool".into(), f],
         "HTML" => vec!["xdg-open".into(), f],
-        _ => return Err(format!("No runner for {lang} — set one in Settings → Run commands.")),
+        _ => return Err(format!("No runner for {lang} - set one in Settings -> Run commands.")),
     };
     Ok(argv)
 }
@@ -386,8 +517,8 @@ impl Dock {
             "float"=>Dock::Float, "hidden"=>Dock::Hidden, _=>Dock::Left }
     }
     fn label(&self) -> &'static str {
-        match self { Dock::Left=>"◀ Left", Dock::Right=>"Right ▶", Dock::Top=>"▲ Top",
-            Dock::Bottom=>"▼ Bottom", Dock::Float=>"⧉ Floating", Dock::Hidden=>"✕ Hidden" }
+        match self { Dock::Left=>"< Left", Dock::Right=>"Right >", Dock::Top=>"^ Top",
+            Dock::Bottom=>"v Bottom", Dock::Float=>"[] Floating", Dock::Hidden=>"x Hidden" }
     }
 }
 const DOCKS: [Dock; 6] = [Dock::Left, Dock::Right, Dock::Top, Dock::Bottom, Dock::Float, Dock::Hidden];
@@ -395,7 +526,7 @@ const DOCKS: [Dock; 6] = [Dock::Left, Dock::Right, Dock::Top, Dock::Bottom, Dock
 const PANELS: [(&str, &str, Dock, f32); 6] = [
     ("explorer", "Explorer", Dock::Left, 240.0),
     ("workspace", "Workspace", Dock::Hidden, 240.0),
-    ("ai", "AI (Groq)", Dock::Right, 320.0),
+    ("ai", "AI", Dock::Right, 320.0),
     ("terminal", "Terminal", Dock::Bottom, 190.0),
     ("output", "Output", Dock::Hidden, 170.0),
     ("plugins", "Plugins", Dock::Hidden, 280.0),
@@ -431,28 +562,86 @@ impl Config {
     fn reset_layout(&mut self) { self.layout.clear(); }
 }
 
-// ---------- Groq AI ----------
-/// Key order: settings field, then GROQ*KEY* in ~/.config/la-discoteca.env.
-/// The value is never printed or logged.
-fn groq_key(cfg: &Config) -> Option<String> {
-    if !cfg.groq_key.trim().is_empty() { return Some(cfg.groq_key.trim().to_string()); }
-    if let Ok(k) = std::env::var("GROQ_API_KEY") {
-        if !k.trim().is_empty() { return Some(k.trim().to_string()); }
-    }
+// ---------- AI providers (all OpenAI-compatible chat completions) ----------
+// Groq, Gemini, Ollama (local), Hugging Face router, or any custom
+// OpenAI-compatible endpoint (OpenAI, OpenRouter, ...). Keys come from
+// Settings, environment variables, or ~/.config/la-discoteca.env, and are
+// never printed or logged; they reach curl via a 0600 temp config file.
+const AI_PROVIDERS: [(&str, &str); 5] = [
+    ("groq", "Groq"), ("gemini", "Gemini"), ("ollama", "Ollama"),
+    ("huggingface", "Hugging Face"), ("custom", "Custom"),
+];
+fn ai_provider_label(cfg: &Config) -> &'static str {
+    AI_PROVIDERS.iter().find(|(id, _)| *id == cfg.ai_provider)
+        .map(|(_, label)| *label).unwrap_or("Groq")
+}
+fn env_file_value(needles: &[&str]) -> Option<String> {
     let home = std::env::var("HOME").unwrap_or_default();
-    let env_path = PathBuf::from(home).join(".config/la-discoteca.env");
-    let text = std::fs::read_to_string(env_path).ok()?;
+    let text = std::fs::read_to_string(
+        PathBuf::from(home).join(".config/la-discoteca.env")).ok()?;
     for line in text.lines() {
         let line = line.trim().trim_start_matches("export ").trim();
         if let Some((k, v)) = line.split_once('=') {
             let k = k.trim().to_uppercase();
-            if k.contains("GROQ") && (k.contains("KEY") || k.contains("API")) {
+            if needles.iter().all(|n| k.contains(n)) {
                 let v = v.trim().trim_matches('"').trim_matches('\'');
                 if !v.is_empty() { return Some(v.to_string()); }
             }
         }
     }
     None
+}
+fn ai_key(cfg: &Config) -> Option<String> {
+    let (field, envs, needles): (&str, &[&str], &[&str]) = match cfg.ai_provider.as_str() {
+        "gemini" => (&cfg.gemini_key, &["GEMINI_API_KEY", "GOOGLE_API_KEY"], &["GEMINI", "KEY"]),
+        "huggingface" => (&cfg.hf_token, &["HF_TOKEN", "HUGGINGFACE_API_KEY"], &["HF", "TOKEN"]),
+        "custom" => (&cfg.custom_key, &[], &[]),
+        "ollama" => return None,
+        _ => (&cfg.groq_key, &["GROQ_API_KEY"], &["GROQ", "KEY"]),
+    };
+    if !field.trim().is_empty() { return Some(field.trim().to_string()); }
+    for e in envs {
+        if let Ok(k) = std::env::var(e) {
+            if !k.trim().is_empty() { return Some(k.trim().to_string()); }
+        }
+    }
+    if needles.is_empty() { None } else { env_file_value(needles) }
+}
+fn chat_url(base: &str) -> String {
+    let b = base.trim().trim_end_matches('/');
+    if b.ends_with("/chat/completions") { b.to_string() }
+    else { format!("{b}/chat/completions") }
+}
+/// (url, key, model) for the selected provider; `complete` picks the fast model.
+fn ai_endpoint(cfg: &Config, complete: bool) -> (String, Option<String>, String) {
+    let pick = |chat: &String, fast: &String| {
+        if complete && !fast.trim().is_empty() { fast.clone() } else { chat.clone() }
+    };
+    match cfg.ai_provider.as_str() {
+        "gemini" => ("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions".into(),
+            ai_key(cfg), pick(&cfg.gemini_model, &cfg.gemini_complete_model)),
+        "ollama" => {
+            let base = if cfg.ollama_url.trim().is_empty() { "http://localhost:11434" } else { cfg.ollama_url.trim() };
+            let b = base.trim_end_matches('/');
+            let url = if b.ends_with("/v1") || b.ends_with("/chat/completions") {
+                chat_url(b)
+            } else { format!("{b}/v1/chat/completions") };
+            (url, None, pick(&cfg.ollama_model, &cfg.ollama_complete_model))
+        }
+        "huggingface" => ("https://router.huggingface.co/v1/chat/completions".into(),
+            ai_key(cfg), pick(&cfg.hf_model, &cfg.hf_complete_model)),
+        "custom" => (chat_url(&cfg.custom_base_url), ai_key(cfg),
+            pick(&cfg.custom_model, &cfg.custom_complete_model)),
+        _ => ("https://api.groq.com/openai/v1/chat/completions".into(),
+            ai_key(cfg), pick(&cfg.groq_model, &cfg.groq_complete_model)),
+    }
+}
+fn ai_ready(cfg: &Config) -> bool {
+    match cfg.ai_provider.as_str() {
+        "ollama" => true,
+        "custom" => !cfg.custom_base_url.trim().is_empty() && !cfg.custom_model.trim().is_empty(),
+        _ => ai_key(cfg).is_some(),
+    }
 }
 fn json_escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 16);
@@ -504,23 +693,36 @@ fn json_extract(json: &str, field: &str) -> Option<String> {
     }
     None
 }
-/// Blocking Groq chat call via curl. Key goes in a 0600 temp curl config,
+/// Blocking chat call via curl. The key goes in a 0600 temp curl config,
 /// never in argv. Returns assistant text or an error message.
-fn groq_chat(key: &str, model: &str, system: &str, messages: &[(String, String)], max_tokens: u32) -> Result<String, String> {
+fn ai_chat(cfg: &Config, complete: bool, system: &str,
+           messages: &[(String, String)], max_tokens: u32) -> Result<String, String> {
+    let (url, key, model) = ai_endpoint(cfg, complete);
+    let label = ai_provider_label(cfg);
+    if model.trim().is_empty() {
+        return Err(format!("No {label} model set - Settings -> AI."));
+    }
+    if cfg.ai_provider != "ollama" && cfg.ai_provider != "custom" && key.is_none() {
+        return Err(format!("No {label} key found. Add one in Settings -> AI."));
+    }
     let mut msgs = format!("{{\"role\":\"system\",\"content\":\"{}\"}}", json_escape(system));
     for (role, content) in messages {
         msgs += &format!(",{{\"role\":\"{}\",\"content\":\"{}\"}}", role, json_escape(content));
     }
     let body = format!("{{\"model\":\"{}\",\"messages\":[{}],\"max_tokens\":{},\"temperature\":0.3}}",
-        json_escape(model), msgs, max_tokens);
+        json_escape(&model), msgs, max_tokens);
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos()).unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("legend-code-groq-{stamp}"));
+    let dir = std::env::temp_dir().join(format!("legend-ai-{stamp}"));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let cfg_file = dir.join("curl.conf");
     let body_file = dir.join("body.json");
+    let auth = match &key {
+        Some(k) if !k.is_empty() => format!("header = \"Authorization: Bearer {k}\"\n"),
+        _ => String::new(),
+    };
     let _ = std::fs::write(&cfg_file, format!(
-        "url = \"https://api.groq.com/openai/v1/chat/completions\"\nrequest = \"POST\"\nheader = \"Authorization: Bearer {key}\"\nheader = \"Content-Type: application/json\"\ndata-binary = \"@{}\"\nsilent\nshow-error\nmax-time = 60\n",
+        "url = \"{url}\"\nrequest = \"POST\"\n{auth}header = \"Content-Type: application/json\"\ndata-binary = \"@{}\"\nsilent\nshow-error\nmax-time = 60\n",
         body_file.display()));
     #[cfg(unix)]
     { use std::os::unix::fs::PermissionsExt;
@@ -534,10 +736,12 @@ fn groq_chat(key: &str, model: &str, system: &str, messages: &[(String, String)]
         if !content.is_empty() { return Ok(content); }
     }
     if let Some(msg) = json_extract(&text, "message") {
-        return Err(format!("Groq: {msg}"));
+        return Err(format!("{label}: {msg}"));
     }
     let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
-    Err(if err.is_empty() { "Groq returned no content (check model/key in Settings → AI).".into() } else { err })
+    Err(if err.is_empty() {
+        format!("{label} returned no content (check model/key in Settings -> AI).")
+    } else { format!("{label}: {err}") })
 }
 
 // ---------- plugins ----------
@@ -637,7 +841,7 @@ impl Doc {
     fn dirty(&self) -> bool { self.text != self.saved_text }
     fn title(&self) -> String {
         let name = self.path.as_ref().and_then(|p| p.file_name()).and_then(|n| n.to_str()).unwrap_or("Untitled");
-        format!("{}{}", if self.dirty() { "● " } else { "" }, name)
+        format!("{}{}", if self.dirty() { "*  " } else { "" }, name)
     }
     fn lang(&self) -> &'static str { language_for(self.path.as_deref()) }
 }
@@ -645,6 +849,7 @@ impl Doc {
 enum Dialog { None, Open, SaveAs, OpenFolder, Settings, Find, Replace, Goto, ConfirmClose(usize), ConfirmQuit }
 struct App {
     cfg: Config, docs: Vec<Doc>, active: usize, dialog: Dialog,
+    editor_focus_pending: bool,
     output: String, child: Option<Child>, out_rx: Option<Receiver<String>>,
     chooser_dir: PathBuf, chooser_name: String,
     find_text: String, replace_text: String, find_msg: String, goto_text: String,
@@ -678,6 +883,10 @@ impl App {
                     egui::FontData::from_owned(bytes).into());
                 fonts.families.entry(egui::FontFamily::Monospace).or_default()
                     .insert(0, "legend-mono".into());
+                // Also as a fallback for proportional UI text, so glyphs the
+                // default UI font lacks do not render as tofu boxes.
+                fonts.families.entry(egui::FontFamily::Proportional).or_default()
+                    .push("legend-mono".into());
                 cc.egui_ctx.set_fonts(fonts);
                 break;
             }
@@ -688,6 +897,7 @@ impl App {
         }
         let ws = PathBuf::from(&cfg.workspace_root);
         let mut app = App { cfg, docs: Vec::new(), active: 0, dialog: Dialog::None,
+            editor_focus_pending: true,
             output: String::new(), child: None, out_rx: None,
             chooser_dir: ws,
             chooser_name: String::new(), find_text: String::new(), replace_text: String::new(),
@@ -702,7 +912,7 @@ impl App {
             git_status: String::new(), layout_dirty: false };
         if files.is_empty() {
             app.docs.push(Doc { path: None,
-                text: "# Legend Code — your IDE. Panels dock anywhere: use the arrows in a panel header,\n# or Settings (Ctrl+,) -> Layout. AI panel on the right (Groq), terminal below,\n# plugins via View -> Plugins. F5 / Ctrl+R runs, Ctrl+U updates.\n\nprint('legends never die...')\n".into(),
+                text: "# Legend Code - your IDE. Panels dock anywhere: use the arrows in a panel header,\n# or Settings (Ctrl+,) -> Layout. AI panel on the right (Groq), terminal below,\n# plugins via View -> Plugins. F5 / Ctrl+R runs, Ctrl+U updates.\n\nprint('legends never die...')\n".into(),
                 saved_text: String::new() });
             app.docs[0].saved_text = app.docs[0].text.clone();
         } else {
@@ -714,10 +924,11 @@ impl App {
     fn new_doc(&mut self) {
         self.docs.push(Doc { path: None, text: String::new(), saved_text: String::new() });
         self.active = self.docs.len() - 1;
+        self.editor_focus_pending = true;
     }
     fn open_path(&mut self, path: PathBuf) {
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref() == Some(path.as_path())) {
-            self.active = i; return;
+            self.active = i; self.editor_focus_pending = true; return;
         }
         match std::fs::read_to_string(&path) {
             Ok(text) => {
@@ -727,6 +938,7 @@ impl App {
                 }
                 self.docs.push(Doc { path: Some(path.clone()), saved_text: text.clone(), text });
                 self.active = self.docs.len() - 1;
+                self.editor_focus_pending = true;
                 let p = path.display().to_string();
                 self.cfg.recent.retain(|r| r != &p);
                 self.cfg.recent.insert(0, p);
@@ -789,7 +1001,7 @@ impl App {
                         }
                         self.child = Some(child); self.out_rx = Some(rx);
                     }
-                    Err(e) => self.output += &format!("Failed to start '{}': {e}\nIs it installed? Set a run command in Settings → Run commands.\n", argv[0]),
+                    Err(e) => self.output += &format!("Failed to start '{}': {e}\nIs it installed? Set a run command in Settings -> Run commands.\n", argv[0]),
                 }
             }
         }
@@ -799,7 +1011,7 @@ impl App {
     }
     fn update_from_github(&mut self) {
         self.show_panel("output", Dock::Bottom);
-        self.output = format!("Checking {UPDATE_REPO} for updates (you have v{VERSION})…\n");
+        self.output = format!("Checking {UPDATE_REPO} for updates (you have v{VERSION})...\n");
         let (tx, rx) = channel();
         self.out_rx = Some(rx);
         std::thread::spawn(move || {
@@ -818,7 +1030,7 @@ impl App {
             if remote == VERSION {
                 send(format!("Already up to date (v{VERSION}).\n")); return;
             }
-            send(format!("Update available: v{VERSION} → v{remote}. Downloading source…\n"));
+            send(format!("Update available: v{VERSION} -> v{remote}. Downloading source...\n"));
             let tmp = std::env::temp_dir().join("legend-code-update");
             let _ = std::fs::remove_dir_all(&tmp);
             let _ = std::fs::create_dir_all(&tmp);
@@ -830,7 +1042,7 @@ impl App {
                     format!("cd '{}' && export PATH=\"$HOME/.cargo/bin:$PATH\" && cargo build --release", tmp.display())]),
             ];
             for (label, argv) in steps {
-                send(format!("{label}…\n"));
+                send(format!("{label}...\n"));
                 match Command::new(&argv[0]).args(&argv[1..]).output() {
                     Ok(o) if o.status.success() => {}
                     Ok(o) => { send(format!("{label} failed:\n{}\n", String::from_utf8_lossy(&o.stderr))); return; }
@@ -892,21 +1104,22 @@ impl App {
         }
     }
     fn ai_send(&mut self, prompt: String) {
-        let Some(key) = groq_key(&self.cfg) else {
-            self.ai_messages.push(("assistant".into(),
-                "No Groq key found. Add one in Settings → AI, or it is read automatically from ~/.config/la-discoteca.env.".into()));
+        if !ai_ready(&self.cfg) {
+            self.ai_messages.push(("assistant".into(), format!(
+                "No {} key/model set. Add one in Settings -> AI (keys can also come from environment variables or ~/.config/la-discoteca.env).",
+                ai_provider_label(&self.cfg))));
             return;
-        };
+        }
         self.ai_messages.push(("user".into(), prompt));
         let mut history: Vec<(String, String)> = self.ai_messages.iter()
             .filter(|(r, _)| r == "user" || r == "assistant")
             .rev().take(12).cloned().collect();
         history.reverse();
-        let model = self.cfg.groq_model.clone();
+        let cfg = self.cfg.clone();
         let (tx, rx) = channel();
         self.ai_rx = Some(rx); self.ai_busy = true;
         std::thread::spawn(move || {
-            let r = groq_chat(&key, &model,
+            let r = ai_chat(&cfg, false,
                 "You are the AI inside Legend Code, a code editor. Be concise and practical. Use code blocks for code.",
                 &history, 2048);
             let _ = tx.send(r);
@@ -914,9 +1127,10 @@ impl App {
     }
     fn ai_complete_request(&mut self) {
         if self.suggest_rx.is_some() { return; }
-        let Some(key) = groq_key(&self.cfg) else {
-            self.status_msg = "No Groq key — Settings → AI".into(); return;
-        };
+        if !ai_ready(&self.cfg) {
+            self.status_msg = format!("No {} key/model - Settings -> AI", ai_provider_label(&self.cfg));
+            return;
+        }
         let doc = &self.docs[self.active];
         let chars: Vec<char> = doc.text.chars().collect();
         let idx = self.cursor_index.min(chars.len());
@@ -924,13 +1138,13 @@ impl App {
         let suffix: String = chars[idx..(idx + 1000).min(chars.len())].iter().collect();
         if prefix.trim().is_empty() { return; }
         let lang = doc.lang().to_string();
-        let model = self.cfg.groq_complete_model.clone();
+        let cfg = self.cfg.clone();
         let (tx, rx) = channel();
         self.suggest_rx = Some(rx);
         std::thread::spawn(move || {
             let prompt = format!(
                 "Complete the {lang} code at <CURSOR>. Output ONLY the code that goes at the cursor, no explanation, no markdown fences. Keep it short (a few lines max).\n\n{prefix}<CURSOR>{suffix}");
-            let r = groq_chat(&key, &model,
+            let r = ai_chat(&cfg, true,
                 "You are a code autocomplete engine. Output only code.",
                 &[("user".into(), prompt)], 256)
                 .map(|t| t.trim_start_matches("```").trim_end_matches("```").trim_end().to_string());
@@ -1050,7 +1264,7 @@ impl App {
             "zoom_out" => { self.cfg.font_size = (self.cfg.font_size - 1.0).max(7.0); self.cfg.save(); }
             "zoom_reset" => { self.cfg.font_size = 14.0; self.cfg.save(); }
             "settings" => self.dialog = Dialog::Settings,
-            "next_tab" => { if !self.docs.is_empty() { self.active = (self.active + 1) % self.docs.len(); } }
+            "next_tab" => { if !self.docs.is_empty() { self.active = (self.active + 1) % self.docs.len(); self.editor_focus_pending = true; } }
             "output_toggle" => self.toggle_panel("output"),
             "update" => self.update_from_github(),
             "toggle_explorer" => self.toggle_panel("explorer"),
@@ -1081,6 +1295,7 @@ impl App {
         if idx < self.docs.len() { self.docs.remove(idx); }
         if self.docs.is_empty() { self.new_doc(); }
         self.active = self.active.min(self.docs.len() - 1);
+        self.editor_focus_pending = true;
     }
 }
 
@@ -1089,9 +1304,9 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new(panel_title(id)).color(pal.accent).strong().size(13.0));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                for (dock, glyph) in [(Dock::Hidden, "✕"), (Dock::Float, "⧉"),
-                                      (Dock::Bottom, "▼"), (Dock::Top, "▲"),
-                                      (Dock::Right, "▶"), (Dock::Left, "◀")] {
+                for (dock, glyph) in [(Dock::Hidden, "x"), (Dock::Float, "[]"),
+                                      (Dock::Bottom, "v"), (Dock::Top, "^"),
+                                      (Dock::Right, ">"), (Dock::Left, "<")] {
                     let cur = self.cfg.dock_of(id) == dock;
                     let btn = ui.small_button(RichText::new(glyph)
                         .color(if cur { pal.accent } else { pal.panel_fg }));
@@ -1125,16 +1340,24 @@ impl App {
                 let resp = match want {
                     Dock::Top => egui::TopBottomPanel::top(format!("panel-{id}"))
                         .resizable(true).default_height(size).height_range(60.0..=800.0)
-                        .show(ctx, |ui| self.panel_content(ui, id, pal)).response,
+                        .frame(gap_frame(pal)).show(ctx, |ui| {
+                        card_frame(pal, pal.panel_bg).show(ui, |ui| self.panel_content(ui, id, pal));
+                    }).response,
                     Dock::Bottom => egui::TopBottomPanel::bottom(format!("panel-{id}"))
                         .resizable(true).default_height(size).height_range(60.0..=800.0)
-                        .show(ctx, |ui| self.panel_content(ui, id, pal)).response,
+                        .frame(gap_frame(pal)).show(ctx, |ui| {
+                        card_frame(pal, pal.panel_bg).show(ui, |ui| self.panel_content(ui, id, pal));
+                    }).response,
                     Dock::Left => egui::SidePanel::left(format!("panel-{id}"))
                         .resizable(true).default_width(size).width_range(120.0..=900.0)
-                        .show(ctx, |ui| self.panel_content(ui, id, pal)).response,
+                        .frame(gap_frame(pal)).show(ctx, |ui| {
+                        card_frame(pal, pal.panel_bg).show(ui, |ui| self.panel_content(ui, id, pal));
+                    }).response,
                     _ => egui::SidePanel::right(format!("panel-{id}"))
                         .resizable(true).default_width(size).width_range(120.0..=900.0)
-                        .show(ctx, |ui| self.panel_content(ui, id, pal)).response,
+                        .frame(gap_frame(pal)).show(ctx, |ui| {
+                        card_frame(pal, pal.panel_bg).show(ui, |ui| self.panel_content(ui, id, pal));
+                    }).response,
                 };
                 let actual = if matches!(want, Dock::Left | Dock::Right) {
                     resp.rect.width()
@@ -1183,7 +1406,7 @@ impl App {
         for (is_dir, name, path) in entries.into_iter().take(400) {
             if is_dir {
                 let open = self.expanded.contains(&path);
-                let label = format!("{} 📁 {name}", if open { "▾" } else { "▸" });
+                let label = format!("{} {name}/", if open { "v" } else { ">" });
                 if ui.selectable_label(false, RichText::new(label).color(pal.panel_fg)).clicked() {
                     if open { self.expanded.remove(&path); } else { self.expanded.insert(path.clone()); }
                 }
@@ -1206,7 +1429,7 @@ impl App {
         let ws = self.workspace();
         ui.label(RichText::new(ws.display().to_string()).color(pal.gutter_fg).size(11.0));
         ui.horizontal(|ui| {
-            if ui.small_button("Open folder…").clicked() {
+            if ui.small_button("Open folder...").clicked() {
                 self.chooser_dir = ws.clone();
                 self.dialog = Dialog::OpenFolder;
             }
@@ -1215,7 +1438,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.add(egui::TextEdit::singleline(&mut self.explorer_new_name)
                 .hint_text("new file name").desired_width(130.0));
-            if ui.small_button("＋ File").clicked() && !self.explorer_new_name.trim().is_empty() {
+            if ui.small_button("+ File").clicked() && !self.explorer_new_name.trim().is_empty() {
                 let path = ws.join(self.explorer_new_name.trim());
                 if !path.exists() {
                     if let Some(parent) = path.parent() { let _ = std::fs::create_dir_all(parent); }
@@ -1233,7 +1456,7 @@ impl App {
     fn panel_workspace(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.label(RichText::new("Folder").strong().color(pal.panel_fg));
         ui.label(RichText::new(self.cfg.workspace_root.clone()).color(pal.gutter_fg).size(11.0));
-        if ui.button("Open folder…").clicked() {
+        if ui.button("Open folder...").clicked() {
             self.chooser_dir = self.workspace();
             self.dialog = Dialog::OpenFolder;
         }
@@ -1244,7 +1467,7 @@ impl App {
         for (i, t) in titles.iter().enumerate() {
             if ui.selectable_label(i == self.active, t).clicked() { clicked = Some(i); }
         }
-        if let Some(i) = clicked { self.active = i; }
+        if let Some(i) = clicked { self.active = i; self.editor_focus_pending = true; }
         ui.separator();
         ui.label(RichText::new("Recent files").strong().color(pal.panel_fg));
         let recent = self.cfg.recent.clone();
@@ -1272,10 +1495,13 @@ impl App {
         }
     }
     fn panel_ai(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        let has_key = groq_key(&self.cfg).is_some();
+        let ready = ai_ready(&self.cfg);
+        let label = ai_provider_label(&self.cfg);
         ui.horizontal(|ui| {
-            ui.label(RichText::new(if has_key { "● Groq ready" } else { "○ No Groq key" })
-                .color(if has_key { pal.string } else { pal.number }).size(12.0));
+            ui.label(RichText::new(if ready {
+                    format!("* {label} ready")
+                } else { format!("o No {label} key/model") })
+                .color(if ready { pal.string } else { pal.number }).size(12.0));
             if ui.small_button("Settings").clicked() {
                 self.settings_tab = 2;
                 self.dialog = Dialog::Settings;
@@ -1313,7 +1539,7 @@ impl App {
             .max_height((ui.available_height() - 110.0).max(80.0))
             .stick_to_bottom(true).show(ui, |ui| {
                 if self.ai_messages.is_empty() {
-                    ui.label(RichText::new("Ask Groq about your code. Autocomplete uses the fast model; chat uses the big one (Settings → AI).")
+                    ui.label(RichText::new("Ask the AI about your code. Autocomplete uses the fast model; chat uses the big one. Provider and models in Settings -> AI.")
                         .color(pal.gutter_fg).size(12.0));
                 }
                 for (role, text) in &self.ai_messages {
@@ -1323,12 +1549,12 @@ impl App {
                     ui.add_space(6.0);
                 }
                 if self.ai_busy {
-                    ui.label(RichText::new("thinking…").color(pal.gutter_fg).italics());
+                    ui.label(RichText::new("thinking...").color(pal.gutter_fg).italics());
                 }
             });
         ui.separator();
         let edit = ui.add(egui::TextEdit::multiline(&mut self.ai_input)
-            .hint_text("Ask AI… (Ctrl+Enter sends)").desired_rows(2)
+            .hint_text("Ask AI... (Ctrl+Enter sends)").desired_rows(2)
             .desired_width(f32::INFINITY));
         let send_key = edit.has_focus()
             && ui.input(|i| i.modifiers.ctrl && i.key_pressed(Key::Enter));
@@ -1351,7 +1577,7 @@ impl App {
         ui.horizontal(|ui| {
             ui.label(RichText::new("$").color(pal.accent).strong());
             let edit = ui.add(egui::TextEdit::singleline(&mut self.term_input)
-                .hint_text("shell command, Enter runs (↑/↓ history)")
+                .hint_text("shell command, Enter runs (Up/Down history)")
                 .desired_width((ui.available_width() - 60.0).max(80.0)));
             if edit.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter))
                 && !self.term_input.trim().is_empty() {
@@ -1390,7 +1616,7 @@ impl App {
     }
     fn panel_output(&mut self, ui: &mut egui::Ui, pal: &Palette) {
         ui.horizontal(|ui| {
-            ui.label(RichText::new("F5 / Ctrl+R run · Shift+F5 stop").color(pal.gutter_fg).size(11.0));
+            ui.label(RichText::new("F5 / Ctrl+R run | Shift+F5 stop").color(pal.gutter_fg).size(11.0));
             if ui.small_button("Clear").clicked() { self.output.clear(); }
         });
         egui::ScrollArea::vertical().auto_shrink([false, false]).stick_to_bottom(true)
@@ -1511,16 +1737,7 @@ impl eframe::App for App {
             }
         }
         let pal = self.cfg.palette();
-        let mut visuals = egui::Visuals::dark();
-        visuals.panel_fill = pal.panel_bg;
-        visuals.window_fill = pal.panel_bg;
-        visuals.extreme_bg_color = pal.bg;
-        visuals.selection.bg_fill = pal.select_bg;
-        visuals.selection.stroke.color = pal.accent;
-        visuals.widgets.noninteractive.fg_stroke.color = pal.panel_fg;
-        visuals.widgets.inactive.fg_stroke.color = pal.panel_fg;
-        visuals.widgets.hovered.fg_stroke.color = pal.accent;
-        ctx.set_visuals(visuals);
+        apply_modern_style(ctx, &pal);
 
         // keybindings (skip while capturing a new binding in Settings)
         if self.capturing.is_none() {
@@ -1539,12 +1756,13 @@ impl eframe::App for App {
         }
 
         // menu bar
-        egui::TopBottomPanel::top("menu").show(ctx, |ui| {
+        egui::TopBottomPanel::top("menu").frame(gap_frame(&pal)).show(ctx, |ui| {
+            card_frame(&pal, pal.panel_bg).show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.menu_button("File", |ui| {
                     if ui.button("New tab").clicked() { self.new_doc(); ui.close_menu(); }
-                    if ui.button("Open…").clicked() { self.dialog = Dialog::Open; ui.close_menu(); }
-                    if ui.button("Open folder…").clicked() { self.do_action("open_folder", ctx); ui.close_menu(); }
+                    if ui.button("Open...").clicked() { self.dialog = Dialog::Open; ui.close_menu(); }
+                    if ui.button("Open folder...").clicked() { self.do_action("open_folder", ctx); ui.close_menu(); }
                     let recent = self.cfg.recent.clone();
                     if !recent.is_empty() {
                         ui.menu_button("Open recent", |ui| {
@@ -1555,18 +1773,18 @@ impl eframe::App for App {
                     }
                     ui.separator();
                     if ui.button("Save").clicked() { self.save_active(); ui.close_menu(); }
-                    if ui.button("Save as…").clicked() { self.do_action("save_as", ctx); ui.close_menu(); }
+                    if ui.button("Save as...").clicked() { self.do_action("save_as", ctx); ui.close_menu(); }
                     if ui.button("Save all").clicked() { self.do_action("save_all", ctx); ui.close_menu(); }
                     if ui.button("Close tab").clicked() { self.do_action("close_tab", ctx); ui.close_menu(); }
                     ui.separator();
-                    if ui.button("Settings…").clicked() { self.dialog = Dialog::Settings; ui.close_menu(); }
+                    if ui.button("Settings...").clicked() { self.dialog = Dialog::Settings; ui.close_menu(); }
                     if ui.button("Update from GitHub").clicked() { self.update_from_github(); ui.close_menu(); }
                     if ui.button("Quit").clicked() { self.do_action("quit", ctx); ui.close_menu(); }
                 });
                 ui.menu_button("Edit", |ui| {
-                    if ui.button("Find…").clicked() { self.dialog = Dialog::Find; ui.close_menu(); }
-                    if ui.button("Replace…").clicked() { self.dialog = Dialog::Replace; ui.close_menu(); }
-                    if ui.button("Go to line…").clicked() { self.dialog = Dialog::Goto; ui.close_menu(); }
+                    if ui.button("Find...").clicked() { self.dialog = Dialog::Find; ui.close_menu(); }
+                    if ui.button("Replace...").clicked() { self.dialog = Dialog::Replace; ui.close_menu(); }
+                    if ui.button("Go to line...").clicked() { self.dialog = Dialog::Goto; ui.close_menu(); }
                     if ui.button("Toggle comment").clicked() { self.toggle_comment(); ui.close_menu(); }
                     if ui.button("Duplicate line").clicked() { self.duplicate_line(); ui.close_menu(); }
                 });
@@ -1593,7 +1811,7 @@ impl eframe::App for App {
                         }
                     }
                     ui.separator();
-                    if ui.button("Manage plugins…").clicked() {
+                    if ui.button("Manage plugins...").clicked() {
                         self.show_panel("plugins", Dock::Right);
                         ui.close_menu();
                     }
@@ -1605,12 +1823,12 @@ impl eframe::App for App {
                 ui.menu_button("View", |ui| {
                     for (id, title, _, _) in PANELS {
                         let shown = self.cfg.dock_of(id) != Dock::Hidden;
-                        if ui.button(format!("{} {title}", if shown { "✓" } else { "  " })).clicked() {
+                        if ui.button(format!("{} {title}", if shown { "[x]" } else { "[ ]" })).clicked() {
                             self.toggle_panel(id);
                             ui.close_menu();
                         }
                     }
-                    if ui.button("Layout settings…").clicked() {
+                    if ui.button("Layout settings...").clicked() {
                         self.settings_tab = 1;
                         self.dialog = Dialog::Settings;
                         ui.close_menu();
@@ -1637,19 +1855,21 @@ impl eframe::App for App {
                 for (i, title) in titles.iter().enumerate() {
                     let label = RichText::new(title).color(if i == self.active { pal.accent } else { pal.panel_fg });
                     if ui.selectable_label(i == self.active, label).clicked() { clicked = Some(i); }
-                    if ui.small_button("×").clicked() { close = Some(i); }
+                    if ui.small_button("x").clicked() { close = Some(i); }
                 }
                 if ui.small_button("+").clicked() { self.new_doc(); }
-                if let Some(i) = clicked { self.active = i; }
+                if let Some(i) = clicked { self.active = i; self.editor_focus_pending = true; }
                 if let Some(i) = close {
                     if self.docs[i].dirty() { self.dialog = Dialog::ConfirmClose(i); }
                     else { self.close_doc(i); }
                 }
             });
+            });
         });
 
         // status bar
-        egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
+        egui::TopBottomPanel::bottom("status").frame(gap_frame(&pal)).show(ctx, |ui| {
+            card_frame(&pal, pal.panel_bg).show(ui, |ui| {
             let doc = &self.docs[self.active];
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Ln {}, Col {}   {}   {}   font {:.0}   {}   v{}",
@@ -1661,12 +1881,14 @@ impl eframe::App for App {
                     ui.label(RichText::new(&self.status_msg).color(pal.accent).size(12.0));
                 }
             });
+            });
         });
 
         self.show_panels(ctx, &pal);
 
         // editor
-        egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.bg)).show(ctx, |ui| {
+        egui::CentralPanel::default().frame(gap_frame(&pal)).show(ctx, |ui| {
+            card_frame(&pal, pal.bg).show(ui, |ui| {
             let size = self.cfg.font_size;
             let lang = self.docs[self.active].lang();
             let wrap = self.cfg.word_wrap;
@@ -1694,6 +1916,7 @@ impl eframe::App for App {
                     };
                     let doc = &mut self.docs[self.active];
                     let edit = egui::TextEdit::multiline(&mut doc.text)
+                        .frame(false)
                         .font(FontId::monospace(size))
                         .text_color(pal.fg)
                         .desired_width(if wrap { (avail - gutter_w - 16.0).max(80.0) } else { f32::INFINITY })
@@ -1729,8 +1952,15 @@ impl eframe::App for App {
                             self.cursor_index = range.primary.index;
                         }
                     }
-                    resp.request_focus();
+                    // Only grab focus on launch / tab change / open / close.
+                    // Requesting it every frame steals focus back from the
+                    // terminal, AI box, dialogs and every other text field.
+                    if self.editor_focus_pending {
+                        resp.request_focus();
+                        self.editor_focus_pending = false;
+                    }
                 });
+            });
             });
         });
 
@@ -1750,7 +1980,7 @@ impl App {
                     .open(&mut open).resizable(true).default_size([560.0, 420.0])
                     .show(ctx, |ui| {
                         ui.horizontal(|ui| {
-                            if ui.button("↑ Up").clicked() {
+                            if ui.button("^ Up").clicked() {
                                 if let Some(p) = self.chooser_dir.parent() { self.chooser_dir = p.to_path_buf(); }
                             }
                             if ui.button("Home").clicked() {
@@ -1771,7 +2001,7 @@ impl App {
                             for (is_dir, name, path) in entries {
                                 if folder && !is_dir { continue; }
                                 if name.starts_with('.') && !is_dir { continue; }
-                                let label = if is_dir { format!("📁 {name}") } else { format!("   {name}") };
+                                let label = if is_dir { format!("[dir] {name}") } else { format!("   {name}") };
                                 if ui.selectable_label(false, label).clicked() {
                                     if is_dir { self.chooser_dir = path; }
                                     else if save { self.chooser_name = name; }
@@ -1845,7 +2075,7 @@ impl App {
                 if go {
                     if let Ok(n) = self.goto_text.trim().parse::<usize>() {
                         self.cursor_line = n.max(1);
-                        self.status_msg = format!("Line {n} (scroll to it — cursor tracking is approximate)");
+                        self.status_msg = format!("Line {n} (scroll to it - cursor tracking is approximate)");
                     }
                     self.dialog = Dialog::None;
                 }
@@ -1887,7 +2117,7 @@ impl App {
     fn settings_window(&mut self, ctx: &egui::Context, pal: &Palette) {
         let mut open = true;
         let mut changed = false;
-        egui::Window::new("Legend Code — Settings").open(&mut open)
+        egui::Window::new("Legend Code - Settings").open(&mut open)
             .resizable(true).default_size([640.0, 560.0]).show(ctx, |ui| {
             ui.horizontal(|ui| {
                 for (i, name) in ["Editor", "Layout", "AI", "Colours", "Keybindings", "Run commands"].iter().enumerate() {
@@ -1934,7 +2164,7 @@ impl App {
                             .color(pal.gutter_fg).size(12.0));
                     }
                     1 => {
-                        ui.label("Every panel can dock left, right, top or bottom, float as its own window, or hide. You can also use the ◀ ▶ ▲ ▼ ⧉ ✕ buttons in each panel header, and drag panel edges to resize. Layout is saved automatically.");
+                        ui.label("Every panel can dock left, right, top or bottom, float as its own window, or hide. You can also use the < > ^ v [] x buttons in each panel header, and drag panel edges to resize. Layout is saved automatically.");
                         ui.add_space(8.0);
                         egui::Grid::new("layout_grid").num_columns(3).spacing([12.0, 8.0]).show(ui, |ui| {
                             for (id, title, _, _) in PANELS {
@@ -1963,24 +2193,88 @@ impl App {
                         }
                     }
                     2 => {
-                        ui.label("Groq powers autocomplete and chat. If the key field is empty, Legend Code reads the GROQ key from ~/.config/la-discoteca.env automatically. The key is never shown in the UI after entry.");
+                        ui.label("Pick an AI provider for autocomplete and chat. Keys left blank are read from environment variables or ~/.config/la-discoteca.env where that applies. Keys are never shown after entry.");
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            for (id, label) in AI_PROVIDERS {
+                                if ui.selectable_label(self.cfg.ai_provider == id, label).clicked() {
+                                    self.cfg.ai_provider = id.into();
+                                    changed = true;
+                                }
+                            }
+                        });
                         ui.add_space(8.0);
                         egui::Grid::new("ai_grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
-                            ui.label("Groq API key (blank = auto)");
-                            if ui.add(egui::TextEdit::singleline(&mut self.cfg.groq_key).password(true)).changed() { changed = true; }
-                            ui.end_row();
-                            ui.label("Chat model");
-                            if ui.text_edit_singleline(&mut self.cfg.groq_model).changed() { changed = true; }
-                            ui.end_row();
-                            ui.label("Autocomplete model");
-                            if ui.text_edit_singleline(&mut self.cfg.groq_complete_model).changed() { changed = true; }
-                            ui.end_row();
+                            match self.cfg.ai_provider.as_str() {
+                                "gemini" => {
+                                    ui.label("Gemini API key (blank = auto)");
+                                    if ui.add(egui::TextEdit::singleline(&mut self.cfg.gemini_key).password(true)).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Chat model");
+                                    if ui.text_edit_singleline(&mut self.cfg.gemini_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Autocomplete model");
+                                    if ui.text_edit_singleline(&mut self.cfg.gemini_complete_model).changed() { changed = true; }
+                                    ui.end_row();
+                                }
+                                "ollama" => {
+                                    ui.label("Ollama URL (local)");
+                                    if ui.text_edit_singleline(&mut self.cfg.ollama_url).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Chat model");
+                                    if ui.text_edit_singleline(&mut self.cfg.ollama_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Autocomplete model (blank = chat)");
+                                    if ui.text_edit_singleline(&mut self.cfg.ollama_complete_model).changed() { changed = true; }
+                                    ui.end_row();
+                                }
+                                "huggingface" => {
+                                    ui.label("HF token (blank = auto)");
+                                    if ui.add(egui::TextEdit::singleline(&mut self.cfg.hf_token).password(true)).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Chat model");
+                                    if ui.text_edit_singleline(&mut self.cfg.hf_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Autocomplete model");
+                                    if ui.text_edit_singleline(&mut self.cfg.hf_complete_model).changed() { changed = true; }
+                                    ui.end_row();
+                                }
+                                "custom" => {
+                                    ui.label("Base URL (OpenAI-compatible)");
+                                    if ui.text_edit_singleline(&mut self.cfg.custom_base_url).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("API key");
+                                    if ui.add(egui::TextEdit::singleline(&mut self.cfg.custom_key).password(true)).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Chat model");
+                                    if ui.text_edit_singleline(&mut self.cfg.custom_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Autocomplete model (blank = chat)");
+                                    if ui.text_edit_singleline(&mut self.cfg.custom_complete_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Works with OpenAI, OpenRouter and friends.");
+                                    ui.end_row();
+                                }
+                                _ => {
+                                    ui.label("Groq API key (blank = auto)");
+                                    if ui.add(egui::TextEdit::singleline(&mut self.cfg.groq_key).password(true)).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Chat model");
+                                    if ui.text_edit_singleline(&mut self.cfg.groq_model).changed() { changed = true; }
+                                    ui.end_row();
+                                    ui.label("Autocomplete model");
+                                    if ui.text_edit_singleline(&mut self.cfg.groq_complete_model).changed() { changed = true; }
+                                    ui.end_row();
+                                }
+                            }
                         });
                         if ui.checkbox(&mut self.cfg.ai_autocomplete, "Autocomplete as I type (Tab accepts, Esc dismisses)").changed() { changed = true; }
-                        ui.label(RichText::new(if groq_key(&self.cfg).is_some() {
-                            "● A Groq key is available."
-                        } else { "○ No Groq key found yet." }).color(pal.accent));
-                        if ui.button("Test Groq (opens AI panel)").clicked() {
+                        ui.label(RichText::new(if ai_ready(&self.cfg) {
+                            format!("* {} is ready.", ai_provider_label(&self.cfg))
+                        } else {
+                            format!("o {} needs a key/model first.", ai_provider_label(&self.cfg))
+                        }).color(pal.accent));
+                        if ui.button(format!("Test {} (opens AI panel)", ai_provider_label(&self.cfg))).clicked() {
                             self.show_panel("ai", Dock::Right);
                             self.ai_send("Reply with exactly: Legend Code AI works.".into());
                         }
@@ -2029,7 +2323,7 @@ impl App {
                                 ui.label(label);
                                 let current = self.cfg.keys.get(action).cloned().unwrap_or_default();
                                 let text = if self.capturing.as_deref() == Some(action) {
-                                    "press keys…".to_string()
+                                    "press keys...".to_string()
                                 } else { current };
                                 if ui.button(text).clicked() { self.capturing = Some(action.to_string()); }
                                 ui.end_row();
@@ -2074,6 +2368,68 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn modern_style_no_shadows_layered() {
+        let pal = theme_palette("Legend Dark");
+        // layers are distinct: base below card below raised, border visible
+        assert_ne!(pal.base(), pal.panel_bg);
+        assert_ne!(pal.raised(), pal.panel_bg);
+        assert_ne!(pal.border(), pal.panel_bg);
+        let ctx = egui::Context::default();
+        apply_modern_style(&ctx, &pal);
+        let s = ctx.style();
+        assert_eq!(s.visuals.window_shadow, egui::Shadow::NONE);
+        assert_eq!(s.visuals.popup_shadow, egui::Shadow::NONE);
+        assert!(s.visuals.window_rounding.nw >= 10.0);
+        assert_eq!(s.visuals.panel_fill, pal.base());
+    }
+    #[test]
+    fn ui_source_is_ascii_no_tofu_glyphs() {
+        // UI icons/labels must stay ASCII: the default egui/terminal fonts
+        // lack many symbol glyphs, which showed up as tofu boxes.
+        assert!(include_str!("main.rs").is_ascii(),
+            "non-ASCII glyph in source may render as a tofu box");
+    }
+    #[test]
+    fn groq_defaults_are_current() {
+        let mut c = Config::default();
+        assert_eq!(c.groq_model, "openai/gpt-oss-120b");
+        assert_eq!(c.groq_complete_model, "openai/gpt-oss-20b");
+        // old saved configs migrate off the retired Llama models
+        c.groq_model = "llama-3.3-70b-versatile".into();
+        c.groq_complete_model = "llama-3.1-8b-instant".into();
+        migrate_groq_models(&mut c);
+        assert_eq!(c.groq_model, "openai/gpt-oss-120b");
+        assert_eq!(c.groq_complete_model, "openai/gpt-oss-20b");
+        // a user's own choice is left alone
+        c.groq_model = "qwen/qwen3.8-27b".into();
+        migrate_groq_models(&mut c);
+        assert_eq!(c.groq_model, "qwen/qwen3.8-27b");
+    }
+    #[test]
+    fn ai_provider_endpoints() {
+        let mut c = Config::default();
+        assert_eq!(ai_provider_label(&c), "Groq");
+        let (url, _, model) = ai_endpoint(&c, false);
+        assert_eq!(url, "https://api.groq.com/openai/v1/chat/completions");
+        assert_eq!(model, "openai/gpt-oss-120b");
+        c.ai_provider = "gemini".into();
+        let (url, _, model) = ai_endpoint(&c, true);
+        assert!(url.contains("generativelanguage.googleapis.com"));
+        assert_eq!(model, "gemini-3.1-flash-lite");
+        c.ai_provider = "ollama".into();
+        let (url, key, _) = ai_endpoint(&c, false);
+        assert_eq!(url, "http://localhost:11434/v1/chat/completions");
+        assert!(key.is_none());
+        assert!(ai_ready(&c));
+        c.ai_provider = "huggingface".into();
+        assert_eq!(ai_endpoint(&c, false).0, "https://router.huggingface.co/v1/chat/completions");
+        c.ai_provider = "custom".into();
+        c.custom_base_url = "https://openrouter.ai/api/v1/".into();
+        c.custom_model = "some/model".into();
+        assert_eq!(ai_endpoint(&c, false).0, "https://openrouter.ai/api/v1/chat/completions");
+        assert!(ai_ready(&c));
+    }
     #[test]
     fn keys_parse() {
         assert!(parse_key("ctrl+s").is_some());

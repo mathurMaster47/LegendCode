@@ -12,18 +12,27 @@ Explorer, Workspace, AI, Terminal, Output and Plugins panels can each be:
 - **floating** as their own draggable/resizable window
 - **hidden**
 
-Use the ◀ ▶ ▲ ▼ ⧉ ✕ buttons in any panel header, the View menu, or
+Use the < > ^ v [] x buttons in any panel header, the View menu, or
 Settings (Ctrl+,) → Layout. Drag panel edges to resize. The whole layout —
 docks, sizes, floating positions — is saved and restored next launch.
 
-## AI (Groq)
+## AI (Groq / Gemini / Ollama / Hugging Face / custom)
 
 - **Autocomplete as you type** (fast model): suggestion appears in the AI
   panel, **Tab** inserts, **Esc** dismisses. Ctrl+Space asks on demand.
 - **Chat** (big model) with Explain file / Fix-improve buttons.
-- Key: set it in Settings → AI, or it is read automatically from the
-  `GROQ…KEY…` entry in `~/.config/la-discoteca.env`. It is never printed.
-- Models are configurable in Settings → AI.
+- Provider switch in Settings -> AI:
+  - **Groq** (default): chat `openai/gpt-oss-120b`, autocomplete
+    `openai/gpt-oss-20b` (the old Llama models were shut down by Groq for
+    free/developer tiers; saved configs naming them migrate automatically)
+  - **Gemini**: `gemini-3.8-flash` / `gemini-3.1-flash-lite`
+  - **Ollama** (local, `http://localhost:11434`, no key, your model)
+  - **Hugging Face** router: token + model (e.g. `openai/gpt-oss-120b`)
+  - **Custom**: any OpenAI-compatible base URL + key + model
+    (OpenAI, OpenRouter, ...)
+- Keys: set them in Settings -> AI, or they are read from environment
+  variables / `~/.config/la-discoteca.env` where that applies.
+  Keys are never printed.
 
 ## Plugins
 
@@ -76,3 +85,7 @@ cargo build --release
 ```
 
 Config lives in `~/.config/legend-code/config.txt` (mode 600).
+
+Modern layered look: panels/editor float as rounded cards with gaps and
+subtle borders over a darker base - depth from colour layers only, no
+shadows, no glass. Applies to every theme.
