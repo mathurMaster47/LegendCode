@@ -39,6 +39,13 @@ docks, sizes, floating positions — is saved and restored next launch.
 - Keys: set them in Settings -> AI, or they are read from environment
   variables / `~/.config/la-discoteca.env` where that applies.
   Keys are never printed.
+- **Big files**: like Copilot, the whole file is never sent. Autocomplete
+  sends ~100 lines before and 20 after the cursor; chat / Explain /
+  Fix sends a cached outline (definitions with line numbers) plus the
+  sections most relevant to your question and cursor. Every request is
+  trimmed to a per-provider input-token cap (Groq tightest, then
+  Ollama/Hugging Face/custom/Gemini), oldest chat history first, so big
+  files no longer blow the provider limit.
 
 ## Plugins
 
